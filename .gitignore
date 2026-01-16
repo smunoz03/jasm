@@ -1,0 +1,46 @@
+# Editor files
+*~
+*.swp
+*.swo
+*.swn
+.*.swp
+\#*\#
+.#*
+
+# IDE and editor directories
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Log files
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Output files
+output/
+results/
+*.json.out
+
+# Shell script artifacts
+*.bak
+*.orig
+
+# Environment files
+.env
+.env.local
+.env.*.local

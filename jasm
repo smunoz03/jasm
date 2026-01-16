@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+#
+# JASM - Joern Attack Surface Mapper
+# Maps attack surface (endpoints and user inputs) for web applications
+# using Joern's Code Property Graph analysis.
+#
+set -euo pipefail
+
+# Constants
+readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly VERSION="1.0.0"
+readonly DEFAULT_OUTPUT="attack_surface.json"
+
+# Global variables
+TARGET_DIR=""
+OUTPUT_FILE="${DEFAULT_OUTPUT}"
+VERBOSE=false
+FRAMEWORK=""
+SKIP_CPG=false
+CPG_FILE=""
+TMP_DIR=""
+DETECTED_FRAMEWORK=""
+QUERY_OUTPUT=""
+
+# Source library modules
+source "${SCRIPT_DIR}/lib/common.sh"
+source "${SCRIPT_DIR}/lib/detection.sh"
+source "${SCRIPT_DIR}/lib/joern_utils.sh"
+source "${SCRIPT_DIR}/lib/json_builder.sh"
+
+#######################################
+# Display usage information
+#######################################
+show_usage() {
+    cat <<EOF
+JASM - Joern Attack Surface Mapper v${VERSION}
+
+Usage: jasm [OPTIONS] <target-directory>
+
+Maps attack surface (endpoints and user inputs) for web applications
+using Joern's Code Property Graph analysis.
+
+Options:
+  -h, --help              Show this help message
+  -V, --version           Show version information
+  -v, --verbose           Enable verbose output
+  -o, --output <file>     Output file path (default: ${DEFAULT_OUTPUT})
+  -f, --framework <name>  Force framework type (spring|django|express)
+  --cpg <file>            Use existing CPG file (skip generation)
+
+Supported Frameworks:
+  spring   - Spring/Java with @RequestMapping annotations
+  django   - Django/Python with urls.py patterns
+  express  - Node.js/Express with app.get/post/etc routes
+
+Examples:
+  # Auto-detect framework and analyze
+  jasm ./my-spring-app
+
+  # Specify output file
+  jasm -o results.json ./my-app
+
+  # Force framework type
+  jasm -f django ./my-django-project
+
+  # Verbose mode with custom output
+  jasm -v -o scan_results.json ./target-app
+
+  # Use existing CPG file
+  jasm --cpg existing.cpg.bin -o results.json ./app
+
+Exit Codes:
+  0  Success
+  1  General error
+  2  Joern not installed
+  3  Framework detection failed
+  4  CPG generation failed
+  5  Query execution failed
+  6  Invalid arguments
+
+Report issues: https://github.com/anthropics/jasm/issues
+EOF
+}
+
+#######################################
+# Parse command line arguments
+#######################################
+parse_arguments() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                show_usage
+                exit 0
+                ;;
+            -V|--version)
+                echo "jasm version ${VERSION}"
+                exit 0
+                ;;
+            -v|--verbose)
+                VERBOSE=true
+                shift
+                ;;
+            -o|--output)
+                [[ -n "${2:-}" ]] || die "Option $1 requires an argument" 6
+                OUTPUT_FILE="$2"
+                shift 2
+                ;;
+            -f|--framework)
+                [[ -n "${2:-}" ]] || die "Option $1 requires an argument" 6
+                FRAMEWORK="$2"
+                if [[ ! "$FRAMEWORK" =~ ^(spring|django|express)$ ]]; then
+                    die "Invalid framework: $FRAMEWORK (valid: spring, django, express)" 6
+                fi
+                shift 2
+                ;;
+            --cpg)
+                [[ -n "${2:-}" ]] || die "Option $1 requires an argument" 6
+                CPG_FILE="$2"
+                SKIP_CPG=true
+                if [[ ! -f "$CPG_FILE" ]]; then
+                    die "CPG file does not exist: $CPG_FILE" 6
+                fi
+                shift 2
+                ;;
+            -*)
+                die "Unknown option: $1" 6
+                ;;
+            *)
+                [[ -z "$TARGET_DIR" ]] || die "Multiple target directories specified" 6
+                TARGET_DIR="$1"
+                shift
+                ;;
+        esac
+    done
+
+    # Validate required arguments
+    if [[ -z "$TARGET_DIR" ]]; then
+        show_usage
+        die "Target directory is required" 6
+    fi
+
+    [[ -d "$TARGET_DIR" ]] || die "Target directory does not exist: $TARGET_DIR" 6
+
+    # Convert to absolute path
+    TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
+
+    # Create temp directory
+    TMP_DIR=$(mktemp -d)
+    trap cleanup EXIT
+}
+
+#######################################
+# Main entry point
+#######################################
+main() {
+    parse_arguments "$@"
+
+    log_info "JASM v${VERSION} - Joern Attack Surface Mapper"
+    log_info "Target: ${TARGET_DIR}"
+
+    # Check Joern installation
+    check_joern_installation
+
+    # Detect or use specified framework
+    if [[ -n "$FRAMEWORK" ]]; then
+        DETECTED_FRAMEWORK="$FRAMEWORK"
+        log_info "Using specified framework: ${DETECTED_FRAMEWORK}"
+    else
+        detect_framework "${TARGET_DIR}"
+    fi
+
+    # Generate CPG if not provided
+    if [[ "$SKIP_CPG" == "false" ]]; then
+        generate_cpg "${TARGET_DIR}" "${DETECTED_FRAMEWORK}"
+    else
+        log_info "Using existing CPG: ${CPG_FILE}"
+    fi
+
+    # Run framework-specific queries
+    run_framework_queries "${DETECTED_FRAMEWORK}"
+
+    # Build final JSON output
+    build_json_output "${OUTPUT_FILE}"
+
+    log_info "Attack surface report written to: ${OUTPUT_FILE}"
+    log_info "Done!"
+}
+
+main "$@"
